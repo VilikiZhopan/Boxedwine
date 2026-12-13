@@ -1,0 +1,54 @@
+name: TRX Engine WASM JIT
+on:
+  push:
+    branches: [trx-engine]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: trx-wasm-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Install Emscripten 5.0.7
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 5.0.7
+          "$RUNNER_TEMP/emsdk/emsdk" activate 5.0.7
+      - name: Build single-threaded WASM JIT
+        shell: bash
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcc --version
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          make -C project/emscripten jit
+      - name: Validate and stage runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          src=project/emscripten/Build/Jit
+          mkdir -p dist
+          for f in boxedwine.html boxedwine.js boxedwine.wasm boxedwine-shell.js boxedwine.css fsfs.js; do
+            test -s "$src/$f"
+            cp "$src/$f" dist/
+          done
+          python3 -c 'from pathlib import Path; assert Path("dist/boxedwine.wasm").read_bytes()[:8] == bytes.fromhex("0061736d01000000")'
+          node --check dist/boxedwine.js
+          git rev-parse HEAD > dist/SOURCE-COMMIT
+          printf '%s\n' 'Emscripten 5.0.7; make jit; upstream default optimization' > dist/BUILD-INFO
+          (cd dist && sha256sum * > SHA256SUMS)
+      - name: Upload engine artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: trx-engine-wasm-jit
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
