@@ -789,7 +789,7 @@
                 return callback(bytes);
             }).catch(error=>failArchiveSetup(new Error(filename+': '+error.message)));
         }
-        async function trxLoadRootZip(){
+        async function trxLoadRootZipMemory(){
             const name=Config.rootZipFile,url=Config.locateRootBaseUrl+name,path='/'+name;
             for(let attempt=1;attempt<=2;attempt++){
                 let stream=null,reader=null,received=0;
@@ -825,6 +825,39 @@
                     if(attempt===2)throw Error(name+': '+error.message+' after '+(received/1048576).toFixed(1)+' MiB');
                 }finally{if(reader)reader.releaseLock();}
             }
+        }
+        async function trxLoadRootZip(){
+            const name=Config.rootZipFile,url=new URL(Config.locateRootBaseUrl+name,location.href);
+            if(!navigator.storage?.getDirectory||url.origin!==location.origin||new URLSearchParams(location.search).get('trxRoot')==='memory')return trxLoadRootZipMemory();
+            const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('trx-wine',{create:true});
+            // Versioned cache: never silently reuse a root archive from another release.
+            const manifest=await fetch(new URL('WINE-SHA256SUM',location.href),{cache:'no-store'});
+            if(!manifest.ok)throw Error('Wine checksum manifest HTTP '+manifest.status);
+            const line=(await manifest.text()).split('\n').find(l=>l.trim().split(/\s+/).pop()?.replace(/^\*/,'')===name);
+            const hash=line?.trim().split(/\s+/)[0];
+            if(!/^[a-f0-9]{64}$/i.test(hash||''))throw Error('Wine checksum manifest has no matching entry');
+            const key=hash+'-'+name,handle=await dir.getFileHandle(key,{create:true});
+            let file=await handle.getFile();
+            if(!file.size){
+                Module.setStatus('Downloading Wine to OPFS...');
+                const response=await fetch(url);
+                if(!response.ok||!response.body)throw Error('Wine download HTTP '+response.status);
+                const expected=Number(response.headers.get('Content-Length'))||0;
+                const writer=await handle.createWritable();let count=0,last=0;
+                try{
+                    await response.body.pipeThrough(new TransformStream({transform(chunk,controller){
+                        count+=chunk.byteLength;
+                        if(Date.now()-last>250){Module.setStatus('Wine OPFS: '+(count/1048576).toFixed(1)+' MiB');last=Date.now();}
+                        controller.enqueue(chunk);
+                    }})).pipeTo(writer);
+                    if(count<4||(expected&&!response.headers.get('Content-Encoding')&&count!==expected))throw Error('Incomplete Wine archive');
+                }catch(error){await writer.abort().catch(()=>{});await dir.removeEntry(key).catch(()=>{});throw error;}
+                file=await handle.getFile();
+            }
+            // Cache identity uses the published digest; this is not a full client-side hash verification.
+            try{await trxMountReadOnlyZip('/'+name,file);}
+            catch(error){await dir.removeEntry(key).catch(()=>{});throw error;}
+            console.log('TRX root ZIP mounted on demand: '+file.size+' bytes');
         }
         function failArchiveSetup(error) {
             Config.archiveSetupFailed = true;
