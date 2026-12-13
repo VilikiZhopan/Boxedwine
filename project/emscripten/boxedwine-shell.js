@@ -843,6 +843,50 @@
                 createFile("/", name, bytes);
             }
         }
+        // Synchronous ZIP reads from bounded slices of a disk-backed File.
+        // No remote requests, no full-size MEMFS allocation.
+        async function trxMountReadOnlyZip(path,file){
+            const blockSize=256*1024,maxBlocks=16,cache=new Map();
+            function readSlice(start,end){
+                const url=URL.createObjectURL(file.slice(start,end));
+                try{
+                    const xhr=new XMLHttpRequest();
+                    xhr.open('GET',url,false);
+                    xhr.overrideMimeType('text/plain; charset=x-user-defined');
+                    xhr.send();
+                    if(xhr.status!==200&&xhr.status!==0)throw Error('Local slice HTTP '+xhr.status);
+                    const s=xhr.responseText;
+                    if(s.length!==end-start)throw Error('Local slice length mismatch');
+                    const bytes=new Uint8Array(s.length);
+                    for(let i=0;i<s.length;i++)bytes[i]=s.charCodeAt(i)&255;
+                    return bytes;
+                }finally{URL.revokeObjectURL(url);}
+            }
+            // Verify the browser's synchronous Blob transport byte-for-byte.
+            const n=Math.min(4096,file.size);
+            const expected=new Uint8Array(await file.slice(0,n).arrayBuffer()),actual=readSlice(0,n);
+            if(!n||expected.some((v,i)=>v!==actual[i]))throw Error('Browser does not support byte-exact local ZIP reads');
+            function block(index){
+                if(cache.has(index)){const b=cache.get(index);cache.delete(index);cache.set(index,b);return b;}
+                const start=index*blockSize,b=readSlice(start,Math.min(file.size,start+blockSize));
+                cache.set(index,b);if(cache.size>maxBlocks)cache.delete(cache.keys().next().value);
+                return b;
+            }
+            FS.createDataFile('/',path.slice(1),new Uint8Array(0),true,false);
+            const node=FS.lookupPath(path).node;
+            node.usedBytes=file.size;
+            node.stream_ops={...node.stream_ops,read(stream,buffer,offset,length,position){
+                let count=Math.max(0,Math.min(length,file.size-position)),done=0;
+                while(done<count){
+                    const pos=position+done,b=block(Math.floor(pos/blockSize)),within=pos%blockSize;
+                    const take=Math.min(count-done,b.length-within);
+                    if(take<=0)throw Error('Short local ZIP read');
+                    buffer.set(b.subarray(within,within+take),offset+done);done+=take;
+                }
+                return done;
+            },write(){throw new FS.ErrnoError(63);},allocate(){throw new FS.ErrnoError(63);},mmap(){throw new FS.ErrnoError(43);}};
+            console.log('TRX virtual disk cache limit: '+blockSize*maxBlocks+' bytes');
+        }
         function buildAppFileSystem(callback) {
             if(Config.appPayload.length > 0){
             	let uint8Array = getBase64Data(Config.appPayload);
@@ -852,26 +896,8 @@
                     (async()=>{
                         const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('trx-packages');
                         const file=await (await dir.getFileHandle(Config.appZipFile)).getFile();
-                        // A synchronous OPFS handle is available only in dedicated workers.
-                        // Main-thread Emscripten FS cannot await reads. Keep streamed fallback
-                        // and preallocate MEMFS once rather than repeatedly growing its buffer.
-                        const path='/'+Config.appZipFile;
-                        const stream=FS.open(path,'w');
-                        let pos=0;
-                        const reader=file.stream().getReader();
-                        try {
-                            FS.ftruncate(stream.fd,file.size);
-                            while(true){
-                                const {done,value}=await reader.read();
-                                if(done)break;
-                                if(FS.write(stream,value,0,value.byteLength,pos)!==value.byteLength)throw Error('Short ZIP write');
-                                pos+=value.byteLength;
-                                Module.setStatus('Loading game '+Math.floor(pos/file.size*100)+'%');
-                            }
-                            if(pos!==file.size)throw Error('Incomplete ZIP');
-                        } catch(error){FS.close(stream);try{FS.unlink(path)}catch{}throw error;}
-                        finally {reader.releaseLock();if(FS.getStream(stream.fd))FS.close(stream);}
-                        console.log('TRX OPFS ZIP staged: '+pos+' bytes');
+                        await trxMountReadOnlyZip('/'+Config.appZipFile,file);
+                        console.log('TRX OPFS ZIP mounted on demand: '+file.size+' bytes');
                         callback();
                     })().catch(failArchiveSetup);
                     return;
