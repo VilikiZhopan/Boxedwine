@@ -13,10 +13,15 @@ async function trxZip(file,name){
 }
 async function trxLaunchPackage(pkg,exe,id,token){
  if(!isSecureContext||!navigator.serviceWorker)throw Error('Нужен HTTPS или localhost с Service Worker');
- await navigator.serviceWorker.register('./trx-sw.js');await navigator.serviceWorker.ready;
- if(!navigator.serviceWorker.controller){await new Promise((ok,no)=>{const t=setTimeout(()=>{navigator.serviceWorker.removeEventListener('controllerchange',change);no(Error('Service Worker не активирован; обновите страницу'))},10000);function change(){if(navigator.serviceWorker.controller){clearTimeout(t);navigator.serviceWorker.removeEventListener('controllerchange',change);ok()}}navigator.serviceWorker.addEventListener('controllerchange',change);change()});}
+ await navigator.serviceWorker.register('./trx-sw.js?v=21');await navigator.serviceWorker.ready;
+ if(!navigator.serviceWorker.controller?.scriptURL.endsWith('?v=21')){await new Promise((ok,no)=>{const t=setTimeout(()=>{navigator.serviceWorker.removeEventListener('controllerchange',change);no(Error('Service Worker не активирован; обновите страницу'))},10000);function change(){if(navigator.serviceWorker.controller?.scriptURL.endsWith('?v=21')){clearTimeout(t);navigator.serviceWorker.removeEventListener('controllerchange',change);ok()}}navigator.serviceWorker.addEventListener('controllerchange',change);change()});}
  if(token!==runtimeAttempt)return;
- const safe=String(id).replace(/[^a-zA-Z0-9_-]/g,'_');const file='trx-local-'+safe+'.zip';const url=new URL('runtime/'+file,location.href);const cache=await caches.open('trx-local-packages-v018');await cache.put(url,new Response(pkg,{headers:{'Content-Type':'application/zip','Cross-Origin-Resource-Policy':'same-origin'}}));
+ const safe=String(id).replace(/[^a-zA-Z0-9_-]/g,'_');const file='trx-local-'+safe+'.zip';const url=new URL('runtime/'+file,location.href);if(!navigator.storage?.getDirectory)throw Error('OPFS недоступна в этом браузере');
+ const est=await navigator.storage.estimate();if(est.quota!=null&&est.usage!=null&&pkg.size>est.quota-est.usage)throw Error('Недостаточно места в хранилище браузера');
+ const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('trx-packages',{create:true});
+ const handle=await dir.getFileHandle(file,{create:true});const writer=await handle.createWritable();let copied=0;
+ try{await pkg.stream().pipeThrough(new TransformStream({transform(chunk,controller){if(token!==runtimeAttempt)throw Error('Отменено');copied+=chunk.byteLength;$('runtimeStatus').textContent='Запись OPFS: '+Math.floor(copied/pkg.size*100)+'%';controller.enqueue(chunk)}})).pipeTo(writer)}catch(e){await writer.abort().catch(()=>{});throw e;}
+ 
  if(token!==runtimeAttempt)return;const target=new URL('runtime/boxedwine.html',location.href);target.searchParams.set('app',file);target.searchParams.set('p',exe);runtimeURL=target.href;$('runtimeFrame').hidden=false;$('runtimeFrame').src=runtimeURL;$('runtimeStatus').textContent='Пакет передан в WASM JIT. Проверьте окно игры.';
 }
 const oldTestGame=getTestGame;getTestGame=async function(prepare){if(!prepare)return oldTestGame(false);go('play');closeRuntime();$('packagePanel').hidden=false;$('packageName').textContent='Bit Quest';$('packageInfo').textContent='Встроенный проверочный EXE';const u=new URL('runtime/boxedwine.html',location.href);u.searchParams.set('app','bitquest.zip');u.searchParams.set('p','TRXHub_BitQuest.exe');runtimeURL=u.href;$('runtimeFrame').hidden=false;$('runtimeFrame').src=u.href;$('runtimeStatus').textContent='Запуск Bit Quest через Wine 11…';};
