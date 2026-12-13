@@ -132,6 +132,11 @@ jobs:
               if(!logs.some(l=>l.includes('TRX root ZIP mounted on demand:')))throw Error('Wine OPFS mount not observed');
             }else if(!logs.some(l=>l.includes('TRX root ZIP streamed:')))throw Error('Wine streaming fallback not observed');
             if(logs.some(l=>l.includes('TRX storage backend: opfs'))&&!logs.some(l=>l.includes('TRX OPFS ZIP mounted on demand:')))throw Error('OPFS random access mount not observed');
+            const metrics=await page.locator('#runtimeFrame').evaluate(f=>f.contentWindow.trxDiagnostics());
+            if(!metrics.heapBytes||metrics.heapBytes<134217728||metrics.peakHeapBytes<metrics.heapBytes)throw Error('Invalid WASM heap metrics');
+            if(metrics.disks.some(d=>d.cacheBytes>4194304||d.readBytes<0||d.hits<0||d.misses<0))throw Error('Invalid virtual disk metrics');
+            if(logs.some(l=>l.includes('TRX storage backend: opfs'))&&metrics.disks.length<2)throw Error('Expected game and Wine disk metrics');
+            writeFileSync('evidence/diagnostics.json',JSON.stringify(metrics,null,2));
             writeFileSync('evidence/result.txt','Integrated launch observed; verify screenshot. Desktop browser emulation is not physical iPhone certification.\n');
           } finally {
             await page.screenshot({path:'evidence/final.png',timeout:20000}).catch(()=>{});
