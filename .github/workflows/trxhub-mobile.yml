@@ -25,6 +25,9 @@ jobs:
         run: |
           (cd site/runtime && sha256sum -c SHA256SUMS && sha256sum -c WINE-SHA256SUM)
           cp trxhub/* site/
+          cp project/emscripten/boxedwine-shell.js site/runtime/boxedwine-shell.js
+          node --check site/runtime/boxedwine-shell.js
+          (cd site/runtime && sha256sum boxedwine.html boxedwine.js boxedwine.wasm boxedwine-shell.js boxedwine.css fsfs.js SOURCE-COMMIT BUILD-INFO > SHA256SUMS)
           cp project/emscripten/server.mjs site/server.mjs
           base64 -d trx/bitquest.exe.gz.b64 | gzip -d > /tmp/TRXHub_BitQuest.exe
           python3 -m zipfile -c site/runtime/bitquest.zip /tmp/TRXHub_BitQuest.exe
@@ -70,7 +73,16 @@ jobs:
           page.on('pageerror',e=>errors.push(String(e)));
           try {
             await page.goto('http://127.0.0.1:8000/index.html');
-            await page.evaluate(()=>getTestGame(true));
+            await page.evaluate(async()=>{
+              const f=await (await fetch('runtime/bitquest.zip')).blob();
+              const item={id:'ci-opfs',name:'bitquest.zip',size:f.size,file:f};
+              await prepareGame(item);
+              const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('trx-packages');
+              const stored=await (await dir.getFileHandle('trx-local-ci-opfs.zip')).getFile();
+              if(stored.size!==f.size)throw Error('OPFS size mismatch');
+              const range=await fetch('runtime/trx-local-ci-opfs.zip',{headers:{Range:'bytes=0-3'}});
+              if(range.status!==206||new Uint8Array(await range.arrayBuffer()).join(',')!=='80,75,3,4')throw Error('Range check failed');
+            });
             const frame=page.frameLocator('#runtimeFrame');
             await frame.locator('#canvas').waitFor({state:'visible',timeout:180000});
             const deadline=Date.now()+180000;
@@ -82,6 +94,7 @@ jobs:
             await page.waitForTimeout(10000);
             await page.screenshot({path:'evidence/hub.png',timeout:30000});
             if(errors.length)throw Error(errors.join('\n'));
+            if(!logs.some(l=>l.includes('TRX OPFS ZIP staged:')))throw Error('OPFS runtime path not observed');
             writeFileSync('evidence/result.txt','Integrated launch observed; verify screenshot. Desktop browser emulation is not physical iPhone certification.\n');
           } finally {
             await page.screenshot({path:'evidence/final.png',timeout:20000}).catch(()=>{});
@@ -94,3 +107,26 @@ jobs:
         with:
           name: trxhub-evidence-${{ matrix.engine }}
           path: evidence/
+
+  publish:
+    needs: [package, test]
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: trxhub-mobile-web
+          path: site
+      - run: |
+          rm -f site/server.mjs site/runtime/server.mjs site/_headers
+          touch site/.nojekyll
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        id: deployment
