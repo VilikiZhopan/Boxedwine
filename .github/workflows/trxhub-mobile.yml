@@ -25,6 +25,12 @@ jobs:
         run: |
           (cd site/runtime && sha256sum -c SHA256SUMS && sha256sum -c WINE-SHA256SUM)
           cp trxhub/* site/
+          npm install --no-save --ignore-scripts un7z-opfs@1.0.2 7z-wasm@1.2.0
+          mkdir -p site/vendor/un7z site/vendor/7z
+          cp -r node_modules/un7z-opfs/{dist,worker,License.txt} site/vendor/un7z/
+          cp node_modules/7z-wasm/{7zz.es6.js,7zz.wasm,License.txt,unRarLicense.txt} site/vendor/7z/
+          node --check site/trx-archives.js
+          node --check site/trx-archive-worker.js
           cp project/emscripten/boxedwine-shell.js site/runtime/boxedwine-shell.js
           node --check site/runtime/boxedwine-shell.js
           (cd site/runtime && sha256sum boxedwine.html boxedwine.js boxedwine.wasm boxedwine-shell.js boxedwine.css fsfs.js SOURCE-COMMIT BUILD-INFO > SHA256SUMS)
