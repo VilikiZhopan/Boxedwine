@@ -809,7 +809,7 @@
             	let uint8Array = getBase64Data(Config.appPayload);
                 prepareDemoArchive(Config.payloadZipFile, uint8Array, Config.extractedAppDir).then(callback).catch(failArchiveSetup);
             }else if(Config.appZipFile.length > 0){
-                if (/^trx-local-[a-zA-Z0-9_-]+\.zip$/.test(Config.appZipFile) && !Config.extract) {
+                if (/^trx-local-[a-zA-Z0-9_-]+\.zip$/.test(Config.appZipFile) && !Config.extract && navigator.storage?.getDirectory && new URLSearchParams(location.search).get('trxStorage') === 'opfs') {
                     (async()=>{
                         const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('trx-packages');
                         const file=await (await dir.getFileHandle(Config.appZipFile)).getFile();
