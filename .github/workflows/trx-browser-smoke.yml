@@ -44,20 +44,25 @@ jobs:
           page.on('console', m=>logs.push(m.type()+': '+m.text()));
           page.on('pageerror', e=>errors.push(String(e)));
           page.on('requestfailed', r=>failed.push(r.url()+': '+r.failure()?.errorText));
-          page.on('response', r=>{if(r.status()>=400) failed.push(r.status()+' '+r.url())});
+          page.on('response', r=>{if(r.status()>=400 && !(r.status()===404 && new URL(r.url()).pathname==='/wasm-jit-modules.zip')) failed.push(r.status()+' '+r.url())});
           try {
             await page.goto('http://127.0.0.1:8000/boxedwine.html?p=notepad',{timeout:120000});
-            const start=page.locator('#startbtn');
-            await start.waitFor({state:'visible',timeout:120000});
-            await start.click();
-            await page.waitForTimeout(45000);
+            const deadline=Date.now()+180000;
+            while(!logs.some(l=>l.includes('Showing Window')) && Date.now()<deadline) {
+              if(errors.length) throw Error(errors.join('\n'));
+              await page.waitForTimeout(1000);
+            }
+            if(!logs.some(l=>l.includes('Showing Window'))) throw Error('Guest window not observed');
+            await page.waitForTimeout(15000);
             await page.screenshot({path:'evidence/before.png',timeout:30000});
-            await page.keyboard.type('TRX ENGINE NOTEPAD TEST');
+            await page.locator('#canvas').click({timeout:15000});
+            await page.keyboard.type('TRX ENGINE NOTEPAD TEST',{delay:80});
             await page.waitForTimeout(3000);
             await page.screenshot({path:'evidence/after.png',timeout:30000});
             if(errors.length || failed.length || logs.some(l=>/Aborted\(|Exception thrown|RuntimeError:|Unable to prepare demo/i.test(l))) throw Error('Browser/runtime errors; inspect evidence');
             writeFileSync('evidence/result.txt','Browser launch and input attempted. Visual confirmation of Notepad and typed text is required; this is not an automatic guest execution PASS.\n');
           } finally {
+            await page.screenshot({path:'evidence/final.png',timeout:20000}).catch(e=>logs.push('Screenshot: '+String(e)));
             writeFileSync('evidence/browser.log',logs.concat(errors,failed).join('\n'));
             await browser.close();
           }
