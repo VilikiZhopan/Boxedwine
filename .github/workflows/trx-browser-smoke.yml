@@ -1,0 +1,70 @@
+name: TRX Engine Browser Smoke
+on:
+  push:
+    branches: [trx-engine]
+    paths:
+      - '.github/workflows/trx-browser-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: trx-engine-wine11-smoke
+          run-id: 49100486752
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Verify bundle
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          sha256sum -c WINE-SHA256SUM
+      - name: Install browser
+        run: |
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Attempt Notepad launch and capture evidence
+        run: |
+          mkdir -p evidence
+          node dist/server.mjs --root dist --port 8000 > evidence/server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8000/boxedwine.html >/dev/null
+          node --input-type=module <<'JS'
+          import { chromium } from 'playwright';
+          import { writeFileSync } from 'node:fs';
+          const browser = await chromium.launch({args:['--enable-unsafe-swiftshader']});
+          const page = await browser.newPage({viewport:{width:1280,height:900}});
+          const logs=[], errors=[], failed=[];
+          page.on('console', m=>logs.push(m.type()+': '+m.text()));
+          page.on('pageerror', e=>errors.push(String(e)));
+          page.on('requestfailed', r=>failed.push(r.url()+': '+r.failure()?.errorText));
+          page.on('response', r=>{if(r.status()>=400) failed.push(r.status()+' '+r.url())});
+          try {
+            await page.goto('http://127.0.0.1:8000/boxedwine.html?p=notepad',{timeout:120000});
+            const start=page.locator('#startbtn');
+            await start.waitFor({state:'visible',timeout:120000});
+            await start.click();
+            await page.waitForTimeout(45000);
+            await page.screenshot({path:'evidence/before.png',timeout:30000});
+            await page.keyboard.type('TRX ENGINE NOTEPAD TEST');
+            await page.waitForTimeout(3000);
+            await page.screenshot({path:'evidence/after.png',timeout:30000});
+            if(errors.length || failed.length || logs.some(l=>/Aborted\(|Exception thrown|RuntimeError:|Unable to prepare demo/i.test(l))) throw Error('Browser/runtime errors; inspect evidence');
+            writeFileSync('evidence/result.txt','Browser launch and input attempted. Visual confirmation of Notepad and typed text is required; this is not an automatic guest execution PASS.\n');
+          } finally {
+            writeFileSync('evidence/browser.log',logs.concat(errors,failed).join('\n'));
+            await browser.close();
+          }
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trx-notepad-evidence
+          path: evidence/
+          if-no-files-found: warn
