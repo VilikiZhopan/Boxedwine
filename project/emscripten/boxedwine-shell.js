@@ -782,11 +782,49 @@
     		return contents;
         }
         function loadFile(pathPrefix, filename, callback) {
-			return fetch(pathPrefix + filename, { method: 'GET' }).then(function(response) {
-                if (response.status !== 200) throw new Error('Unable to load ' + filename + ' (' + response.status + ')');
-                return response.arrayBuffer();
-            }).then(buffer => callback(new Uint8Array(buffer))).catch(failArchiveSetup);
-		}
+            Module.setStatus('Downloading '+filename+'...');
+            return fetch(pathPrefix + filename, {method:'GET'}).then(async response=>{
+                if(response.status!==200)throw Error('HTTP '+response.status);
+                const bytes=new Uint8Array(await response.arrayBuffer());
+                return callback(bytes);
+            }).catch(error=>failArchiveSetup(new Error(filename+': '+error.message)));
+        }
+        async function trxLoadRootZip(){
+            const name=Config.rootZipFile,url=Config.locateRootBaseUrl+name,path='/'+name;
+            for(let attempt=1;attempt<=2;attempt++){
+                let stream=null,reader=null,received=0;
+                try{
+                    Module.setStatus('Downloading '+name+' (attempt '+attempt+'/2)');
+                    const response=await fetch(url,{method:'GET'});
+                    if(response.status!==200)throw Error('HTTP '+response.status);
+                    const expected=Number(response.headers.get('Content-Length'))||0;
+                    if(!response.body)throw Error('Streaming response unavailable');
+                    stream=FS.open(path,'w');
+                    reader=response.body.getReader();
+                    let last=0;
+                    while(true){
+                        const {done,value}=await reader.read();
+                        if(done)break;
+                        if(FS.write(stream,value,0,value.byteLength,received)!==value.byteLength)throw Error('Short write');
+                        received+=value.byteLength;
+                        if(Date.now()-last>250){
+                            Module.setStatus(name+': '+(received/1048576).toFixed(1)+' MiB'+(expected?' / '+(expected/1048576).toFixed(1)+' MiB':''));
+                            last=Date.now();
+                        }
+                    }
+                    if(received<4|| (expected&& !response.headers.get('Content-Encoding')&&received!==expected))throw Error('Incomplete archive');
+                    FS.close(stream);stream=null;
+                    console.log('TRX root ZIP streamed: '+received+' bytes');
+                    return;
+                }catch(error){
+                    if(reader)await reader.cancel().catch(()=>{});
+                    if(stream)FS.close(stream);
+                    try{FS.unlink(path)}catch{}
+                    console.warn(name+': '+received+' bytes; '+error.message);
+                    if(attempt===2)throw Error(name+': '+error.message+' after '+(received/1048576).toFixed(1)+' MiB');
+                }finally{if(reader)reader.releaseLock();}
+            }
+        }
         function failArchiveSetup(error) {
             Config.archiveSetupFailed = true;
             Module.printErr(String(error));
@@ -1262,10 +1300,7 @@
                         showLoadingStartButton("Loading...");
                         buildExtraFileSystems(() => {
                             buildAppFileSystem(() => {
-                                loadFile(Config.locateRootBaseUrl, Config.rootZipFile, (rootZipfileBytes) => {
-                                    createFile("/", Config.rootZipFile, rootZipfileBytes);
-                                    buildBrowserFileSystem();
-                                });
+                                trxLoadRootZip().then(buildBrowserFileSystem).catch(failArchiveSetup);
                             });
                         });
                     });
