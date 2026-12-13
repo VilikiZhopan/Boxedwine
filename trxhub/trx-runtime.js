@@ -1,0 +1,19 @@
+async function trxZip(file,name){
+ const data=new Uint8Array(await file.arrayBuffer()),n=new TextEncoder().encode(name);let crc=0xffffffff;
+ for(const b of data){crc^=b;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)}crc=(crc^0xffffffff)>>>0;
+ const l=new Uint8Array(30+n.length),c=new Uint8Array(46+n.length),e=new Uint8Array(22);
+ const L=new DataView(l.buffer),C=new DataView(c.buffer),E=new DataView(e.buffer);
+ L.setUint32(0,0x04034b50,true);L.setUint16(4,20,true);L.setUint16(6,0x800,true);L.setUint32(14,crc,true);L.setUint32(18,data.length,true);L.setUint32(22,data.length,true);L.setUint16(26,n.length,true);l.set(n,30);
+ C.setUint32(0,0x02014b50,true);C.setUint16(4,20,true);C.setUint16(6,20,true);C.setUint16(8,0x800,true);C.setUint32(16,crc,true);C.setUint32(20,data.length,true);C.setUint32(24,data.length,true);C.setUint16(28,n.length,true);c.set(n,46);
+ E.setUint32(0,0x06054b50,true);E.setUint16(8,1,true);E.setUint16(10,1,true);E.setUint32(12,c.length,true);E.setUint32(16,l.length+data.length,true);
+ return new Blob([l,data,c,e],{type:'application/zip'});
+}
+async function trxLaunchPackage(pkg,exe,id,token){
+ if(!isSecureContext||!navigator.serviceWorker)throw Error('Нужен HTTPS или localhost с Service Worker');
+ await navigator.serviceWorker.register('./trx-sw.js');await navigator.serviceWorker.ready;
+ if(!navigator.serviceWorker.controller){await new Promise((ok,no)=>{const t=setTimeout(()=>{navigator.serviceWorker.removeEventListener('controllerchange',change);no(Error('Service Worker не активирован; обновите страницу'))},10000);function change(){if(navigator.serviceWorker.controller){clearTimeout(t);navigator.serviceWorker.removeEventListener('controllerchange',change);ok()}}navigator.serviceWorker.addEventListener('controllerchange',change);change()});}
+ if(token!==runtimeAttempt)return;
+ const safe=String(id).replace(/[^a-zA-Z0-9_-]/g,'_');const file='trx-local-'+safe+'.zip';const url=new URL('runtime/'+file,location.href);const cache=await caches.open('trx-local-packages-v018');await cache.put(url,new Response(pkg,{headers:{'Content-Type':'application/zip','Cross-Origin-Resource-Policy':'same-origin'}}));
+ if(token!==runtimeAttempt)return;const target=new URL('runtime/boxedwine.html',location.href);target.searchParams.set('app',file);target.searchParams.set('p',exe);runtimeURL=target.href;$('runtimeFrame').hidden=false;$('runtimeFrame').src=runtimeURL;$('runtimeStatus').textContent='Пакет передан в WASM JIT. Проверьте окно игры.';
+}
+const oldTestGame=getTestGame;getTestGame=async function(prepare){if(!prepare)return oldTestGame(false);go('play');closeRuntime();$('packagePanel').hidden=false;$('packageName').textContent='Bit Quest';$('packageInfo').textContent='Встроенный проверочный EXE';const u=new URL('runtime/boxedwine.html',location.href);u.searchParams.set('app','bitquest.zip');u.searchParams.set('p','TRXHub_BitQuest.exe');runtimeURL=u.href;$('runtimeFrame').hidden=false;$('runtimeFrame').src=u.href;$('runtimeStatus').textContent='Запуск Bit Quest через Wine 11…';};
