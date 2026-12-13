@@ -61,3 +61,30 @@ function trxImmersive(enable){
 }
 const trxPreviousClose=closeRuntime;
 closeRuntime=function(){trxImmersive(false);return trxPreviousClose()};
+
+const trxDiagPanel=document.createElement('details');
+trxDiagPanel.className='panel';
+trxDiagPanel.innerHTML='<summary>TRX Diagnostics · RAM / I/O / MIPS</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere"></pre><button type="button">Экспорт JSON</button>';
+document.getElementById('gameStage').append(trxDiagPanel);
+let trxLastMetrics=null;
+function trxShowMetrics(data){
+ trxLastMetrics=data;
+ const mib=n=>n==null?'н/д':(n/1048576).toFixed(2)+' МиБ';
+ trxDiagPanel.querySelector('pre').textContent=[
+ 'WASM: '+mib(data.heapBytes),'Пик WASM: '+mib(data.peakHeapBytes),
+ 'JS heap (если доступен): '+mib(data.jsHeapBytes),'Этап: '+data.stage,
+ 'Время: '+(data.elapsedMs/1000).toFixed(1)+' с',data.mips||'MIPS: ожидание',
+ ...data.disks.map(d=>d.path+': '+mib(d.sizeBytes)+' / кэш '+mib(d.cacheBytes)+' / I/O '+mib(d.readBytes)+' / '+d.ioMs.toFixed(1)+' мс / hit '+(100*d.hits/Math.max(1,d.hits+d.misses)).toFixed(1)+'%')
+ ].join('\n');
+}
+window.addEventListener('message',e=>{
+ if(e.origin!==location.origin||e.source!==document.getElementById('runtimeFrame').contentWindow||e.data?.type!=='trx-diagnostics')return;
+ if(!Array.isArray(e.data.data?.disks))return;
+ trxShowMetrics(e.data.data);
+});
+try{const saved=JSON.parse(localStorage.getItem('trx-last-diagnostics'));if(saved&&Array.isArray(saved.disks)){trxShowMetrics(saved);trxDiagPanel.querySelector('pre').textContent='Последний сохранённый сеанс\n'+trxDiagPanel.querySelector('pre').textContent;}}catch{}
+trxDiagPanel.querySelector('button').onclick=()=>{
+ if(!trxLastMetrics)return;
+ const url=URL.createObjectURL(new Blob([JSON.stringify(trxLastMetrics,null,2)],{type:'application/json'}));
+ const a=document.createElement('a');a.href=url;a.download='trx-diagnostics.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
+};
