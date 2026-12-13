@@ -12,7 +12,7 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -21,9 +21,20 @@ jobs:
           run-id: 49100486752
           github-token: ${{ github.token }}
           path: site/runtime
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 5.0.7
+      - name: Build low-memory WASM JIT
+        run: |
+          cd project/emscripten
+          make jit TRX_INITIAL_MEMORY=134217728 -j2
+          test -s Build/Jit/boxedwine.wasm
+          cp Build/Jit/boxedwine.{html,js,wasm} ../../site/runtime/
+          git rev-parse HEAD > ../../site/runtime/SOURCE-COMMIT
+          printf '%s\n' 'Emscripten 5.0.7; initial memory 128 MiB; growth enabled; max 3 GiB' > ../../site/runtime/BUILD-INFO
       - name: Assemble mobile site
         run: |
-          (cd site/runtime && sha256sum -c SHA256SUMS && sha256sum -c WINE-SHA256SUM)
+          (cd site/runtime && sha256sum -c WINE-SHA256SUM)
           cp trxhub/* site/
           npm install --no-save --ignore-scripts un7z-opfs@1.0.2 7z-wasm@1.2.0
           mkdir -p site/vendor/un7z site/vendor/7z
@@ -117,7 +128,9 @@ jobs:
             await page.waitForTimeout(10000);
             await page.screenshot({path:'evidence/hub.png',timeout:30000});
             if(errors.length)throw Error(errors.join('\n'));
-            if(!logs.some(l=>l.includes('TRX root ZIP streamed:')))throw Error('Wine streaming path not observed');
+            if(logs.some(l=>l.includes('TRX storage backend: opfs'))){
+              if(!logs.some(l=>l.includes('TRX root ZIP mounted on demand:')))throw Error('Wine OPFS mount not observed');
+            }else if(!logs.some(l=>l.includes('TRX root ZIP streamed:')))throw Error('Wine streaming fallback not observed');
             if(logs.some(l=>l.includes('TRX storage backend: opfs'))&&!logs.some(l=>l.includes('TRX OPFS ZIP mounted on demand:')))throw Error('OPFS random access mount not observed');
             writeFileSync('evidence/result.txt','Integrated launch observed; verify screenshot. Desktop browser emulation is not physical iPhone certification.\n');
           } finally {
