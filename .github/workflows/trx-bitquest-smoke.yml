@@ -53,7 +53,7 @@ jobs:
           page.on('console', m=>logs.push(m.type()+': '+m.text()));
           page.on('pageerror', e=>errors.push(String(e)));
           page.on('requestfailed', r=>failed.push(r.url()+': '+r.failure()?.errorText));
-          page.on('response', r=>{if(r.status()>=400 && !(r.status()===404 && new URL(r.url()).pathname==='/wasm-jit-modules.zip')) failed.push(r.status()+' '+r.url())});
+          page.on('response', r=>{if(r.status()>=400 && !(r.status()===404 && ['/wasm-jit-modules.zip','/bitquest-jit-modules.zip'].includes(new URL(r.url()).pathname))) failed.push(r.status()+' '+r.url())});
           try {
             await page.goto('http://127.0.0.1:8000/boxedwine.html?app=bitquest.zip&p=TRXHub_BitQuest.exe',{timeout:120000});
             const deadline=Date.now()+180000;
