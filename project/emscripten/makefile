@@ -1,9 +1,10 @@
+TRX_INITIAL_MEMORY ?= 134217728
+export TRX_INITIAL_MEMORY
 ifndef BUILD_DIR
 
 .PHONY: default all clean release test testMultiThreaded testMultiThreadedOpenGL multiThreaded jit automation automationMultiThreaded automationJit automationMultiThreadedJit testJit testMultiThreadedJit multiThreadedJit
 
 ZIP_ASSET_FILES := $(wildcard *.zip)
-TRX_INITIAL_MEMORY ?= 536870912
 RUNTIME_MEMORY_FLAGS := -sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=3221225472
 # Wait for final stdout delivery using Module.onExit, after the runtime flush.
 TEST_RUNNER_FLAGS := -sEXIT_RUNTIME=1 --pre-js=boxedwine-test-runner.js
