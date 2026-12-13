@@ -800,6 +800,7 @@
                     const expected=Number(response.headers.get('Content-Length'))||0;
                     if(!response.body)throw Error('Streaming response unavailable');
                     stream=FS.open(path,'w');
+                    if(expected&&!response.headers.get('Content-Encoding'))FS.ftruncate(stream.fd,expected);
                     reader=response.body.getReader();
                     let last=0;
                     while(true){
@@ -851,12 +852,15 @@
                     (async()=>{
                         const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('trx-packages');
                         const file=await (await dir.getFileHandle(Config.appZipFile)).getFile();
-                        // Preserve normal ZIP mount semantics; avoid an additional whole-file JS buffer.
+                        // A synchronous OPFS handle is available only in dedicated workers.
+                        // Main-thread Emscripten FS cannot await reads. Keep streamed fallback
+                        // and preallocate MEMFS once rather than repeatedly growing its buffer.
                         const path='/'+Config.appZipFile;
                         const stream=FS.open(path,'w');
                         let pos=0;
                         const reader=file.stream().getReader();
                         try {
+                            FS.ftruncate(stream.fd,file.size);
                             while(true){
                                 const {done,value}=await reader.read();
                                 if(done)break;
@@ -865,7 +869,8 @@
                                 Module.setStatus('Loading game '+Math.floor(pos/file.size*100)+'%');
                             }
                             if(pos!==file.size)throw Error('Incomplete ZIP');
-                        } finally {reader.releaseLock();FS.close(stream);}
+                        } catch(error){FS.close(stream);try{FS.unlink(path)}catch{}throw error;}
+                        finally {reader.releaseLock();if(FS.getStream(stream.fd))FS.close(stream);}
                         console.log('TRX OPFS ZIP staged: '+pos+' bytes');
                         callback();
                     })().catch(failArchiveSetup);
