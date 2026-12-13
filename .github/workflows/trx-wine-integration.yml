@@ -1,0 +1,50 @@
+name: TRX Engine Wine Integration
+on:
+  push:
+    branches: [trx-engine]
+    paths:
+      - '.github/workflows/trx-wine-integration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  integrate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: trx-engine-wasm-jit
+          run-id: 49100144515
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Verify engine and install Wine
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          test "$(cat dist/SOURCE-COMMIT)" = 9ffb641749c280228cd80ce63c80f9b020bfee1e
+          bash trx/install-wine.sh dist
+          (cd dist && sha256sum -c WINE-SHA256SUM)
+          cp project/emscripten/server.mjs dist/server.mjs
+          printf '%s\n' 'Run node server.mjs --root . --port 8000 from this directory.' 'Open http://127.0.0.1:8000/boxedwine.html?p=notepad' 'PASS only when Notepad opens and accepts text.' > dist/TESTING.txt
+      - name: Check HTTP delivery
+        run: |
+          set -euo pipefail
+          node dist/server.mjs --root dist --port 8000 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          curl --fail --retry 5 --retry-connrefused -sS http://127.0.0.1:8000/boxedwine.html -o /tmp/trx-page.html
+          cmp /tmp/trx-page.html dist/boxedwine.html
+          curl --fail -sS -D /tmp/trx-headers http://127.0.0.1:8000/boxedwine.wasm -o /tmp/trx-engine.wasm
+          cmp /tmp/trx-engine.wasm dist/boxedwine.wasm
+          grep -qi '^Content-Type: application/wasm' /tmp/trx-headers
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trx-engine-wine11-smoke
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
