@@ -1,0 +1,96 @@
+name: TRXHub Mobile Web
+on:
+  push:
+    branches: [trx-engine]
+    paths:
+      - 'trxhub/**'
+      - '.github/workflows/trxhub-mobile.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: trx-engine-wine11-smoke
+          run-id: 49100486752
+          github-token: ${{ github.token }}
+          path: site/runtime
+      - name: Assemble mobile site
+        run: |
+          (cd site/runtime && sha256sum -c SHA256SUMS && sha256sum -c WINE-SHA256SUM)
+          cp trxhub/* site/
+          cp project/emscripten/server.mjs site/server.mjs
+          base64 -d trx/bitquest.exe.gz.b64 | gzip -d > /tmp/TRXHub_BitQuest.exe
+          python3 -m zipfile -c site/runtime/bitquest.zip /tmp/TRXHub_BitQuest.exe
+          node --check site/trx-runtime.js
+          node --check site/trx-sw.js
+          printf '/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: require-corp\n  Cross-Origin-Resource-Policy: same-origin\n' > site/_headers
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trxhub-mobile-web
+          path: site/
+          retention-days: 14
+  test:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: trxhub-mobile-web
+          path: site
+      - run: |
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps ${{ matrix.engine }}
+      - name: Test integrated hub
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          mkdir -p evidence
+          node site/server.mjs --root site --port 8000 > evidence/server.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8000/index.html >/dev/null
+          node --input-type=module <<'JS'
+          import { chromium, webkit, devices } from 'playwright';
+          import { writeFileSync } from 'node:fs';
+          const browser=await (process.env.ENGINE==='webkit'?webkit:chromium).launch(process.env.ENGINE==='chromium'?{args:['--enable-unsafe-swiftshader']}: {});
+          const page=await browser.newPage({...devices['iPhone 13']});
+          const logs=[],errors=[];
+          page.on('console',m=>logs.push(m.type()+': '+m.text()));
+          page.on('pageerror',e=>errors.push(String(e)));
+          try {
+            await page.goto('http://127.0.0.1:8000/index.html');
+            await page.evaluate(()=>getTestGame(true));
+            const frame=page.frameLocator('#runtimeFrame');
+            await frame.locator('#canvas').waitFor({state:'visible',timeout:180000});
+            const deadline=Date.now()+180000;
+            while(!logs.some(l=>l.includes('Showing Window')) && Date.now()<deadline){
+              if(errors.length)throw Error(errors.join('\n'));
+              await page.waitForTimeout(1000);
+            }
+            if(!logs.some(l=>l.includes('Showing Window')))throw Error('Guest window not observed');
+            await page.waitForTimeout(10000);
+            await page.screenshot({path:'evidence/hub.png',timeout:30000});
+            if(errors.length)throw Error(errors.join('\n'));
+            writeFileSync('evidence/result.txt','Integrated launch observed; verify screenshot. Desktop browser emulation is not physical iPhone certification.\n');
+          } finally {
+            await page.screenshot({path:'evidence/final.png',timeout:20000}).catch(()=>{});
+            writeFileSync('evidence/browser.log',logs.concat(errors).join('\n'));
+            await browser.close();
+          }
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trxhub-evidence-${{ matrix.engine }}
+          path: evidence/
