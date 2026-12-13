@@ -118,7 +118,7 @@ jobs:
             await page.screenshot({path:'evidence/hub.png',timeout:30000});
             if(errors.length)throw Error(errors.join('\n'));
             if(!logs.some(l=>l.includes('TRX root ZIP streamed:')))throw Error('Wine streaming path not observed');
-            if(logs.some(l=>l.includes('TRX storage backend: opfs'))&&!logs.some(l=>l.includes('TRX OPFS ZIP staged:')))throw Error('OPFS runtime path not observed');
+            if(logs.some(l=>l.includes('TRX storage backend: opfs'))&&!logs.some(l=>l.includes('TRX OPFS ZIP mounted on demand:')))throw Error('OPFS random access mount not observed');
             writeFileSync('evidence/result.txt','Integrated launch observed; verify screenshot. Desktop browser emulation is not physical iPhone certification.\n');
           } finally {
             await page.screenshot({path:'evidence/final.png',timeout:20000}).catch(()=>{});
