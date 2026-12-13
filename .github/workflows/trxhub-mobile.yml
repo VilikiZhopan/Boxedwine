@@ -37,6 +37,7 @@ jobs:
           cp project/emscripten/server.mjs site/server.mjs
           base64 -d trx/bitquest.exe.gz.b64 | gzip -d > /tmp/TRXHub_BitQuest.exe
           python3 -m zipfile -c site/runtime/bitquest.zip /tmp/TRXHub_BitQuest.exe
+          node --check site/trx-mobile.js
           node --check site/trx-runtime.js
           node --check site/trx-sw.js
           printf '/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: require-corp\n  Cross-Origin-Resource-Policy: same-origin\n' > site/_headers
@@ -81,9 +82,16 @@ jobs:
             await page.goto('http://127.0.0.1:8000/index.html');
             await page.evaluate(async()=>{
               const f=await (await fetch('runtime/bitquest.zip')).blob();
+              if(await trxZipExe(f,'TRXHub_BitQuest.exe')!=='x86')throw Error('PE32 detection failed');
+              const pe=new Uint8Array(128),v=new DataView(pe.buffer);v.setUint16(0,0x5a4d,true);v.setUint32(60,64,true);v.setUint32(64,0x4550,true);v.setUint16(68,0x8664,true);v.setUint16(88,0x20b,true);
+              if(await trxPE(new Blob([pe]))!=='x64')throw Error('PE64 detection failed');
+              let rejected=false;try{await trxCheckPE(new Blob([pe]))}catch{rejected=true}if(!rejected)throw Error('PE64 accepted');
               const item={id:'ci-opfs',name:'bitquest.zip',size:f.size,file:f};
               await prepareGame(item);
-              const backend=new URL(document.getElementById('runtimeFrame').src).searchParams.get('trxStorage');
+              const launch=new URL(document.getElementById('runtimeFrame').src);
+              if(launch.searchParams.get('storage')!=='memory'||launch.searchParams.get('safe-memory')!=='true')throw Error('iPhone profile not applied');
+              if(!document.getElementById('gameStage').classList.contains('trx-immersive'))throw Error('Immersive player not active');
+              const backend=launch.searchParams.get('trxStorage');
               if(navigator.storage?.getDirectory){
                 if(backend!=='opfs')throw Error('OPFS not selected');
                 const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('trx-packages');
