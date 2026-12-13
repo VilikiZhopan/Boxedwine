@@ -1,0 +1,47 @@
+name: TRXHub HTTPS Pages
+on:
+  push:
+    branches: [trx-engine]
+    paths:
+      - '.github/workflows/trxhub-pages.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: trxhub-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: trxhub-mobile-web
+          run-id: 49106740372
+          github-token: ${{ github.token }}
+          path: site
+      - name: Verify tested runtime
+        run: |
+          (cd site/runtime && sha256sum -c SHA256SUMS && sha256sum -c WINE-SHA256SUM)
+          test -s site/index.html
+          test -s site/runtime/bitquest.zip
+          rm -f site/server.mjs site/runtime/server.mjs site/_headers
+          touch site/.nojekyll
+          printf '%s\n' 'TRXHub Gaming alpha. BoxedWine source: https://github.com/VilikiZhopan/Boxedwine/tree/9ffb641749c280228cd80ce63c80f9b020bfee1e' > site/SOURCE.txt
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
