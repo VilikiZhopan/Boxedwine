@@ -1,11 +1,14 @@
 async function trxZip(file,name){
- const data=new Uint8Array(await file.arrayBuffer()),n=new TextEncoder().encode(name);let crc=0xffffffff;
- for(const b of data){crc^=b;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)}crc=(crc^0xffffffff)>>>0;
+ if(file.size>=0xffffffff-65536)throw Error('Требуется ZIP64');
+ const data=file,n=new TextEncoder().encode(name);let crc=0xffffffff;
+ const reader=file.stream().getReader();try{while(true){const {done,value}=await reader.read();if(done)break;for(const b of value){crc^=b;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)}}}finally{reader.releaseLock()}
+ crc=(crc^0xffffffff)>>>0;
+
  const l=new Uint8Array(30+n.length),c=new Uint8Array(46+n.length),e=new Uint8Array(22);
  const L=new DataView(l.buffer),C=new DataView(c.buffer),E=new DataView(e.buffer);
- L.setUint32(0,0x04034b50,true);L.setUint16(4,20,true);L.setUint16(6,0x800,true);L.setUint32(14,crc,true);L.setUint32(18,data.length,true);L.setUint32(22,data.length,true);L.setUint16(26,n.length,true);l.set(n,30);
- C.setUint32(0,0x02014b50,true);C.setUint16(4,20,true);C.setUint16(6,20,true);C.setUint16(8,0x800,true);C.setUint32(16,crc,true);C.setUint32(20,data.length,true);C.setUint32(24,data.length,true);C.setUint16(28,n.length,true);c.set(n,46);
- E.setUint32(0,0x06054b50,true);E.setUint16(8,1,true);E.setUint16(10,1,true);E.setUint32(12,c.length,true);E.setUint32(16,l.length+data.length,true);
+ L.setUint32(0,0x04034b50,true);L.setUint16(4,20,true);L.setUint16(6,0x800,true);L.setUint32(14,crc,true);L.setUint32(18,data.size,true);L.setUint32(22,data.size,true);L.setUint16(26,n.length,true);l.set(n,30);
+ C.setUint32(0,0x02014b50,true);C.setUint16(4,20,true);C.setUint16(6,20,true);C.setUint16(8,0x800,true);C.setUint32(16,crc,true);C.setUint32(20,data.size,true);C.setUint32(24,data.size,true);C.setUint16(28,n.length,true);c.set(n,46);
+ E.setUint32(0,0x06054b50,true);E.setUint16(8,1,true);E.setUint16(10,1,true);E.setUint32(12,c.length,true);E.setUint32(16,l.length+data.size,true);
  return new Blob([l,data,c,e],{type:'application/zip'});
 }
 async function trxLaunchPackage(pkg,exe,id,token){
