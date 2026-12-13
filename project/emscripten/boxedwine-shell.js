@@ -809,6 +809,30 @@
             	let uint8Array = getBase64Data(Config.appPayload);
                 prepareDemoArchive(Config.payloadZipFile, uint8Array, Config.extractedAppDir).then(callback).catch(failArchiveSetup);
             }else if(Config.appZipFile.length > 0){
+                if (/^trx-local-[a-zA-Z0-9_-]+\.zip$/.test(Config.appZipFile) && !Config.extract) {
+                    (async()=>{
+                        const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('trx-packages');
+                        const file=await (await dir.getFileHandle(Config.appZipFile)).getFile();
+                        // Preserve normal ZIP mount semantics; avoid an additional whole-file JS buffer.
+                        const path='/'+Config.appZipFile;
+                        const stream=FS.open(path,'w');
+                        let pos=0;
+                        const reader=file.stream().getReader();
+                        try {
+                            while(true){
+                                const {done,value}=await reader.read();
+                                if(done)break;
+                                if(FS.write(stream,value,0,value.byteLength,pos)!==value.byteLength)throw Error('Short ZIP write');
+                                pos+=value.byteLength;
+                                Module.setStatus('Loading game '+Math.floor(pos/file.size*100)+'%');
+                            }
+                            if(pos!==file.size)throw Error('Incomplete ZIP');
+                        } finally {reader.releaseLock();FS.close(stream);}
+                        console.log('TRX OPFS ZIP staged: '+pos+' bytes');
+                        callback();
+                    })().catch(failArchiveSetup);
+                    return;
+                }
                 loadFile(Config.locateAppBaseUrl, Config.appZipFile, async (uint8Array) => {
             		if (Config.Program.length > 0) {            	
             			let zipEntries = getZipEntries(uint8Array);
