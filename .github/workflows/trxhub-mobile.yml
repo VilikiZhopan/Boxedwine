@@ -77,9 +77,18 @@ jobs:
               const f=await (await fetch('runtime/bitquest.zip')).blob();
               const item={id:'ci-opfs',name:'bitquest.zip',size:f.size,file:f};
               await prepareGame(item);
-              const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('trx-packages');
-              const stored=await (await dir.getFileHandle('trx-local-ci-opfs.zip')).getFile();
-              if(stored.size!==f.size)throw Error('OPFS size mismatch');
+              const backend=new URL(document.getElementById('runtimeFrame').src).searchParams.get('trxStorage');
+              if(navigator.storage?.getDirectory){
+                if(backend!=='opfs')throw Error('OPFS not selected');
+                const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('trx-packages');
+                const stored=await (await dir.getFileHandle('trx-local-ci-opfs.zip')).getFile();
+                if(stored.size!==f.size)throw Error('OPFS size mismatch');
+              }else{
+                if(backend!=='cache')throw Error('Cache fallback not selected');
+                const cached=await (await caches.open('trx-local-packages-v021')).match(new URL('runtime/trx-local-ci-opfs.zip',location.href));
+                if(!cached||(await cached.blob()).size!==f.size)throw Error('Cache size mismatch');
+              }
+              console.log('TRX storage backend: '+backend);
               const range=await fetch('runtime/trx-local-ci-opfs.zip',{headers:{Range:'bytes=0-3'}});
               if(range.status!==206||new Uint8Array(await range.arrayBuffer()).join(',')!=='80,75,3,4')throw Error('Range check failed');
             });
@@ -94,7 +103,7 @@ jobs:
             await page.waitForTimeout(10000);
             await page.screenshot({path:'evidence/hub.png',timeout:30000});
             if(errors.length)throw Error(errors.join('\n'));
-            if(!logs.some(l=>l.includes('TRX OPFS ZIP staged:')))throw Error('OPFS runtime path not observed');
+            if(logs.some(l=>l.includes('TRX storage backend: opfs'))&&!logs.some(l=>l.includes('TRX OPFS ZIP staged:')))throw Error('OPFS runtime path not observed');
             writeFileSync('evidence/result.txt','Integrated launch observed; verify screenshot. Desktop browser emulation is not physical iPhone certification.\n');
           } finally {
             await page.screenshot({path:'evidence/final.png',timeout:20000}).catch(()=>{});
