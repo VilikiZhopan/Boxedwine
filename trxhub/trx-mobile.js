@@ -3,6 +3,8 @@ function trxMobileProfile(url){
  if(u.origin===location.origin&&(/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)||localStorage.getItem('trx-safe-mode')==='1')){
  u.searchParams.set('storage','memory');u.searchParams.set('safe-memory','true');
  }
+ const block=new URLSearchParams(location.search).get('trxBlockKiB');
+ if(u.origin===location.origin&&['64','128','256','512'].includes(block))u.searchParams.set('trxBlockKiB',block);
  return u.href;
 }
 async function trxPE(file){
