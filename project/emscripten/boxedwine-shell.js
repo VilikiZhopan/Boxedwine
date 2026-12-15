@@ -878,11 +878,11 @@
         }
         // Synchronous ZIP reads from bounded slices of a disk-backed File.
         // No remote requests, no full-size MEMFS allocation.
-        const trxMetrics={started:performance.now(),disks:[],mips:null,peakHeap:0,stage:'initializing'};
+        const trxMetrics={started:performance.now(),disks:[],mips:null,jit:null,peakHeap:0,stage:'initializing'};
         function trxSample(){
             const heap=typeof HEAPU8!=='undefined'?HEAPU8.byteLength:(Module.HEAPU8?.byteLength||0);
             trxMetrics.peakHeap=Math.max(trxMetrics.peakHeap,heap);
-            return {elapsedMs:Math.round(performance.now()-trxMetrics.started),heapBytes:heap||null,peakHeapBytes:trxMetrics.peakHeap||null,stage:trxMetrics.stage,mips:trxMetrics.mips,disks:trxMetrics.disks.map(d=>({...d})),jsHeapBytes:performance.memory?.usedJSHeapSize??null};
+            return {elapsedMs:Math.round(performance.now()-trxMetrics.started),heapBytes:heap||null,peakHeapBytes:trxMetrics.peakHeap||null,stage:trxMetrics.stage,mips:trxMetrics.mips,jit:trxMetrics.jit,disks:trxMetrics.disks.map(d=>({...d})),jsHeapBytes:performance.memory?.usedJSHeapSize??null};
         }
         window.trxDiagnostics=trxSample;
         function trxReport(){
@@ -893,8 +893,12 @@
         setInterval(trxReport,2000);
         window.addEventListener('pagehide',trxReport);
         async function trxMountReadOnlyZip(path,file){
-            const blockSize=256*1024,maxBlocks=16,cache=new Map();
-            const metric={path,sizeBytes:file.size,cacheBytes:0,hits:0,misses:0,readBytes:0,ioMs:0};trxMetrics.disks.push(metric);
+            const params=new URLSearchParams(location.search);
+            const requested=Number(params.get('trxBlockKiB')||256);
+            const blockSize=([64,128,256,512].includes(requested)?requested:256)*1024;
+            const maxBlocks=4194304/blockSize,cache=new Map();
+            let lastIndex=-1,lastBlock=null;
+            const metric={path,sizeBytes:file.size,blockSize,cacheBytes:0,hits:0,misses:0,fastHits:0,readBytes:0,requestedBytes:0,ioMs:0};trxMetrics.disks.push(metric);
             function readSlice(start,end){
                 const url=URL.createObjectURL(file.slice(start,end));
                 try{
@@ -915,16 +919,17 @@
             const expected=new Uint8Array(await file.slice(0,n).arrayBuffer()),actual=readSlice(0,n);
             if(!n||expected.some((v,i)=>v!==actual[i]))throw Error('Browser does not support byte-exact local ZIP reads');
             function block(index){
-                if(cache.has(index)){metric.hits++;const b=cache.get(index);cache.delete(index);cache.set(index,b);return b;}
+                if(index===lastIndex){metric.hits++;metric.fastHits++;return lastBlock;}
+                if(cache.has(index)){metric.hits++;const b=cache.get(index);cache.delete(index);cache.set(index,b);lastIndex=index;lastBlock=b;return b;}
                 metric.misses++;const t=performance.now();const start=index*blockSize,b=readSlice(start,Math.min(file.size,start+blockSize));metric.ioMs+=performance.now()-t;metric.readBytes+=b.length;
-                cache.set(index,b);if(cache.size>maxBlocks)cache.delete(cache.keys().next().value);metric.cacheBytes=Array.from(cache.values()).reduce((n,v)=>n+v.byteLength,0);
+                cache.set(index,b);metric.cacheBytes+=b.byteLength;if(cache.size>maxBlocks){const oldest=cache.keys().next().value;metric.cacheBytes-=cache.get(oldest).byteLength;cache.delete(oldest);}lastIndex=index;lastBlock=b;
                 return b;
             }
             FS.createDataFile('/',path.slice(1),new Uint8Array(0),true,false);
             const node=FS.lookupPath(path).node;
             node.usedBytes=file.size;
             node.stream_ops={...node.stream_ops,read(stream,buffer,offset,length,position){
-                let count=Math.max(0,Math.min(length,file.size-position)),done=0;
+                let count=Math.max(0,Math.min(length,file.size-position)),done=0;metric.requestedBytes+=count;
                 while(done<count){
                     const pos=position+done,b=block(Math.floor(pos/blockSize)),within=pos%blockSize;
                     const take=Math.min(count-done,b.length-within);
@@ -2264,6 +2269,7 @@
           return function(text) {
             text = Array.prototype.slice.call(arguments).join(' ');
             if(text.includes('[MIPS]'))trxMetrics.mips=text.slice(0,300);
+            if(text.includes('[WASM JIT batching]'))trxMetrics.jit=text.slice(0,1000);
             // These replacements are necessary if you render to raw HTML
             //text = text.replace(/&/g, "&amp;");
             //text = text.replace(/</g, "&lt;");
@@ -2271,7 +2277,7 @@
             //text = text.replace('\n', '<br>', 'g');
             console.log(text);
             if (element) {
-              element.value += text + "\n";
+              element.value = (element.value + text + "\n").slice(-65536);
               element.scrollTop = element.scrollHeight; // focus on bottom
             }
           };
@@ -2284,7 +2290,7 @@
 			console.error(text);
             var element = document.getElementById('output');
             if (element) {
-              element.value += text + "\n";
+              element.value = (element.value + text + "\n").slice(-65536);
               element.scrollTop = element.scrollHeight;
             }
           }
