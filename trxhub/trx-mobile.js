@@ -73,7 +73,7 @@ function trxShowMetrics(data){
  trxDiagPanel.querySelector('pre').textContent=[
  'WASM: '+mib(data.heapBytes),'Пик WASM: '+mib(data.peakHeapBytes),
  'JS heap (если доступен): '+mib(data.jsHeapBytes),'Этап: '+data.stage,
- 'Время: '+(data.elapsedMs/1000).toFixed(1)+' с',data.mips||'MIPS: ожидание',
+ 'Время: '+(data.elapsedMs/1000).toFixed(1)+' с',data.mips||'MIPS: ожидание',data.jit||'JIT: ожидание',
  ...data.disks.map(d=>d.path+': '+mib(d.sizeBytes)+' / кэш '+mib(d.cacheBytes)+' / I/O '+mib(d.readBytes)+' / '+d.ioMs.toFixed(1)+' мс / hit '+(100*d.hits/Math.max(1,d.hits+d.misses)).toFixed(1)+'%')
  ].join('\n');
 }
