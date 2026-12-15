@@ -64,7 +64,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [chromium, webkit]
+        include:
+          - engine: chromium
+            block: 256
+          - engine: chromium
+            block: 128
+          - engine: webkit
+            block: 256
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -76,6 +82,7 @@ jobs:
       - name: Test integrated hub
         env:
           ENGINE: ${{ matrix.engine }}
+          BLOCK_KIB: ${{ matrix.block }}
         run: |
           mkdir -p evidence
           node site/server.mjs --root site --port 8000 > evidence/server.log 2>&1 &
@@ -90,7 +97,7 @@ jobs:
           page.on('console',m=>logs.push(m.type()+': '+m.text()));
           page.on('pageerror',e=>errors.push(String(e)));
           try {
-            await page.goto('http://127.0.0.1:8000/index.html');
+            await page.goto('http://127.0.0.1:8000/index.html?trxBlockKiB='+process.env.BLOCK_KIB);
             await page.evaluate(async()=>{
               const f=await (await fetch('runtime/bitquest.zip')).blob();
               if(await trxZipExe(f,'TRXHub_BitQuest.exe')!=='x86')throw Error('PE32 detection failed');
@@ -136,6 +143,9 @@ jobs:
             if(!metrics.heapBytes||metrics.heapBytes<134217728||metrics.peakHeapBytes<metrics.heapBytes)throw Error('Invalid WASM heap metrics');
             if(metrics.disks.some(d=>d.cacheBytes>4194304||d.readBytes<0||d.hits<0||d.misses<0))throw Error('Invalid virtual disk metrics');
             if(logs.some(l=>l.includes('TRX storage backend: opfs'))&&metrics.disks.length<2)throw Error('Expected game and Wine disk metrics');
+            if(metrics.disks.some(d=>d.blockSize!==Number(process.env.BLOCK_KIB)*1024||d.fastHits>d.hits||d.requestedBytes<=0))throw Error('Invalid cache counters');
+            if(!metrics.jit)throw Error('Missing JIT batching statistics');
+            console.log('TRX diagnostics '+JSON.stringify(metrics));
             writeFileSync('evidence/diagnostics.json',JSON.stringify(metrics,null,2));
             writeFileSync('evidence/result.txt','Integrated launch observed; verify screenshot. Desktop browser emulation is not physical iPhone certification.\n');
           } finally {
@@ -147,7 +157,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: trxhub-evidence-${{ matrix.engine }}
+          name: trxhub-evidence-${{ matrix.engine }}-${{ matrix.block }}
           path: evidence/
 
   publish:
